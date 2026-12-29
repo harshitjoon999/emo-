@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emo</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#8ff;font:14px system-ui,sans-serif}
+#face{height:50vh;display:flex;gap:14vw;align-items:center;justify-content:center}
+.eye{width:28vw;max-width:150px;height:18vh;background:#0ff;border-radius:35%;box-shadow:0 0 40px #0ff;transition:.25s}
+.sleep .eye{height:8px}
+.listen .eye{height:22vh}
+.think .eye{height:8vh;transform:translateY(-6vh)}
+.happy .eye{height:10vh;border-radius:100% 100% 15% 15%}
+.sad .eye{height:11vh;border-radius:15% 15% 100% 100%;transform:translateY(3vh)}
+.angry .eye:first-child{clip-path:polygon(0 0,100% 40%,100% 100%,0 100%)}
+.angry .eye:last-child{clip-path:polygon(0 40%,100% 0,100% 100%,0 100%)}
+.blink .eye{height:6px}
+.talk .eye{animation:talk .35s infinite alternate}
+@keyframes talk{to{transform:scaleY(.75)}}
+#panel{height:50vh;box-sizing:border-box;padding:12px;border-top:1px solid #133;display:flex;flex-direction:column;gap:8px}
+input,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #166;background:#031314;color:#8ff}
+#log{flex:1;overflow:auto;white-space:pre-wrap}
+</style></head><body>
+<div id="face" class="sleep"><div class="eye"></div><div class="eye"></div></div>
+<div id="panel">
+<input id="key" type="password" placeholder="Paste Gemini API key here">
+<button id="start">Start Emo</button>
+<div id="log"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id),face=$('face');
+const MODEL='gemini-helium';
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec,busy=false,awakeUntil=0,history=[];
+try{$('key').value=localStorage.getItem('emoKey')||''}catch(e){}
+const log=t=>{$('log').textContent+=t+'\n';$('log').scrollTop=1e9};
+const mood=m=>face.className=m;
+setInterval(()=>{if(!face.classList.contains('sleep')){face.classList.add('blink');setTimeout(()=>face.classList.remove('blink'),150)}},3500);
+
+function listen(){if(busy)return;try{rec.start()}catch(e){}}
+
+function speak(text,emo){
+  mood(emo+' talk');
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang='hi-IN';u.pitch=1.7;u.rate=1.05;
+  u.onend=u.onerror=()=>{mood('listen');busy=false;awakeUntil=Date.now()+15000;listen()};
+  speechSynthesis.speak(u);
+}
+
+async function ask(q){
+  busy=true;rec.abort();mood('think');log('You: '+q);
+  history.push({role:'user',parts:[{text:q}]});
+  history=history.slice(-9);
+  try{
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-goog-api-key':$('key').value.trim()},
+      body:JSON.stringify({
+        systemInstruction:{parts:[{text:'You are Emo, a cute small robot. Reply in short Hinglish written in Devanagari, 1 or 2 lines, longer only if asked for detail. Start every reply with one tag: [happy] [sad] [angry] or [listen]. No emojis or markdown. Say so if you do not know something.'}]},
+        contents:history,
+        generationConfig:{thinkingConfig:{thinkingLevel:'low'}}
+      })
+    });
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error.message);
+    let t=d.candidates[0].content.parts.filter(p=>p.text&&!p.thought).map(p=>p.text).join('');
+    const m=t.match(/\[(happy|sad|angry|listen)\]/);
+    t=t.replace(/\[\w+\]/g,'').trim();
+    history.push({role:'model',parts:[{text:t}]});
+    log('Emo: '+t);
+    speak(t,m?m[1]:'happy');
+  }catch(e){
+    history.pop();log('Error: '+e.message);
+    speak('सॉरी, कुछ गड़बड़ हो गई','sad');
+  }
+}
+
+$('start').onclick=async()=>{
+  if(!SR){log('Open this page in Google Chrome.');return}
+  if(!$('key').value.trim()){log('Paste your API key first.');return}
+  try{localStorage.setItem('emoKey',$('key').value.trim())}catch(e){}
+  if(rec)return;
+  try{
+    const m=await navigator.mediaDevices.getUserMedia({audio:true});
+    m.getTracks().forEach(t=>t.stop());
+  }catch(e){log('Mic error: '+e.name+' - '+e.message);return}
+  rec=new SR();rec.lang='hi-IN';
+  rec.onresult=e=>{
+    const said=e.results[0][0].transcript.trim();
+    const wake=/(^|\s)(emo|imo|एमो|इमो|ईमो)(?=\s|$|[,?!.।])/i;
+    if(wake.test(said)){
+      const q=said.replace(wake,' ').trim();
+      if(q.length>1)ask(q);else{busy=true;rec.abort();speak('हाँ, बोलो!','happy')}
+    }else if(Date.now()<awakeUntil)ask(said);
+    else log('(heard: '+said+')');
+  };
+  rec.onerror=e=>{if(e.error!=='no-speech'&&e.error!=='aborted')log('Speech error: '+e.error);if(e.error==='not-allowed'){log('Allow the microphone, then reload.');busy=true}};
+  rec.onend=()=>{if(Date.now()>awakeUntil&&!busy)mood('sleep');setTimeout(listen,300)};
+  listen();log('Say "Emo" to wake me.');
+  if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{});
+};
+</script></body></html>
